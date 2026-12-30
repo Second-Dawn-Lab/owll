@@ -290,6 +290,12 @@ fn place_bar_for(app: &AppHandle, region: Region) {
 /// Windows can leave a window out of every screen capture; the bar uses that, so it never reads its own text.
 #[cfg(windows)]
 pub fn exclude_from_capture(window: &tauri::WebviewWindow) -> bool {
+    set_excluded_from_capture(window, true)
+}
+
+/// Like [`exclude_from_capture`], and also the way back, for a window that serves more than one kind of caller.
+#[cfg(windows)]
+pub fn set_excluded_from_capture(window: &tauri::WebviewWindow, excluded: bool) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
     // Demo recordings only: a build made with `--features demo-capture` (never an official release) leaves the bar and
@@ -300,12 +306,17 @@ pub fn exclude_from_capture(window: &tauri::WebviewWindow) -> bool {
         return false;
     }
     let Ok(hwnd) = window.hwnd() else { return false };
-    // WDA_EXCLUDEFROMCAPTURE (0x11): Windows 10 version 2004 and later.
-    unsafe { SetWindowDisplayAffinity(HWND(hwnd.0), WINDOW_DISPLAY_AFFINITY(0x11)).is_ok() }
+    // WDA_EXCLUDEFROMCAPTURE (0x11): Windows 10 version 2004 and later. WDA_NONE (0) takes it back.
+    unsafe { SetWindowDisplayAffinity(HWND(hwnd.0), WINDOW_DISPLAY_AFFINITY(if excluded { 0x11 } else { 0 })).is_ok() }
 }
 
 #[cfg(not(windows))]
 pub fn exclude_from_capture(_: &tauri::WebviewWindow) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn set_excluded_from_capture(_: &tauri::WebviewWindow, _: bool) -> bool {
     false
 }
 

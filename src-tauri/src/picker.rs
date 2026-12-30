@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
 use crate::commands::{CmdError, CmdResult};
+use crate::shortcut_log;
 
 pub const LABEL: &str = "picker";
 
@@ -44,6 +45,13 @@ const ROW: f64 = 34.0;
 const CHROME: f64 = 52.0;
 const SEARCH: f64 = 46.0;
 const MAX_HEIGHT: f64 = 380.0;
+
+/// Whether a list asked for by this window is left out of screen captures. Only the caption bar's: it reads the screen and
+/// must not read its own list. An excluded window is also invisible in remote desktop tools (RustDesk, AnyDesk, screen
+/// sharing), where the quick popup's lists then seemed not to open at all.
+fn hidden_from_capture(opener: &str) -> bool {
+    opener == "live"
+}
 
 /// The list window's size in logical pixels for `rows` rows (groups count as rows) and whether it has a search field.
 pub fn picker_size(rows: usize, search: bool, anchor_width: f64) -> (f64, f64) {
@@ -89,12 +97,14 @@ pub async fn picker_open(app: AppHandle, window: tauri::WebviewWindow, spec: Val
             .build()
             .map_err(|e| CmdError::new("window", e))?,
     };
-    crate::live::exclude_from_capture(&list);
+    // Set on every opening: the one list window serves both the caption bar and the popup.
+    crate::live::set_excluded_from_capture(&list, hidden_from_capture(window.label()));
     let _ = list.set_size(PhysicalSize::new(spot.w, spot.h));
     let _ = list.set_position(PhysicalPosition::new(spot.x, spot.y));
     let _ = list.emit("picker-spec", ());
     let _ = list.show();
     let _ = list.set_focus();
+    shortcut_log::line(&format!("list opened from the {} window", window.label()));
     Ok(())
 }
 
@@ -107,6 +117,7 @@ pub fn picker_spec(picker: State<'_, Picker>) -> Option<Value> {
 fn finish(app: &AppHandle, choice: Option<String>) {
     let picker = app.state::<Picker>();
     picker.open.store(false, Ordering::Relaxed);
+    shortcut_log::line(if choice.is_some() { "list closed: a choice was made" } else { "list closed without a choice" });
     let id = picker.spec.lock().unwrap().as_ref().and_then(|s| s.get("id").cloned()).unwrap_or(Value::Null);
     let opener = picker.opener.lock().unwrap().clone();
     if let Some(list) = app.get_webview_window(LABEL) {
@@ -154,6 +165,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_caption_bars_lists_are_hidden_from_screen_capture() {
+        assert!(hidden_from_capture("live"));
+        assert!(!hidden_from_capture("quick"), "a remote desktop viewer must see the popup's lists");
+    }
 
     #[test]
     fn the_list_grows_with_its_rows_up_to_a_limit_and_adds_room_for_the_search_field() {

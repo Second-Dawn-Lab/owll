@@ -7,12 +7,11 @@ import { settingsStore } from "../settings/store";
 import { trace } from "../trace";
 import { CopyButton } from "./CopyButton";
 import { ocrProblemText } from "./packText";
+import { QuickHeader } from "./QuickHeader";
 import { DetectionNotice } from "./DetectionNotice";
-import { LanguagePicker } from "./LanguagePicker";
 import { NativeMenu } from "./NativeMenu";
 import { useGlossaryVersion } from "./GlossaryPicker";
 import { ResultText } from "./ResultText";
-import { TonePicker } from "./TonePicker";
 import { usePacks } from "./usePacks";
 import { useQuality } from "./useQuality";
 import { useTranslator } from "./useTranslator";
@@ -82,9 +81,9 @@ export function QuickPopup() {
 
   // Save to history (the backend honors "keep history"). The text is final, so no waiting.
   useEffect(() => {
-    if (state.status !== "done" || state.refining || !state.resolvedFrom || !text.trim()) return;
+    if (state.status !== "done" || !state.complete || !state.resolvedFrom || !text.trim()) return;
     void ipc.historyAdd(state.resolvedFrom, target, text, state.result);
-  }, [state.status, state.refining, state.result, state.resolvedFrom, target, text]);
+  }, [state.status, state.complete, state.result, state.resolvedFrom, target, text]);
 
   const togglePin = () => {
     setPinned(!pinned);
@@ -96,7 +95,6 @@ export function QuickPopup() {
       if (e.code === "source_gone") setSourceGone(true);
     });
 
-  const sourceLang = state.resolvedFrom ?? state.detected;
   const usable = packs.languages.filter((l) => l.installed || l.builtIn);
   const missing = state.error && (state.error.code === "pack_missing" || state.error.code === "model_load");
   const replaceDisabled = state.status !== "done" || !canReplace || sourceGone;
@@ -112,29 +110,21 @@ export function QuickPopup() {
 
   return (
     <div className="quick">
-      <header className="quick__bar" data-tauri-drag-region>
-        <LanguagePicker
-          label={t("lang.target")}
-          value={target}
-          languages={usable}
-          onChange={(code) => void patch({ targetLanguage: code })}
-        />
-        <TonePicker language={target} />
-        <span className="quick__spacer" data-tauri-drag-region />
-        <IconButton
-          icon="pin"
-          label={pinned ? t("quick.unpin") : t("quick.pin")}
-          aria-pressed={pinned}
-          className={pinned ? "dw-iconbtn--on" : undefined}
-          onClick={togglePin}
-        />
-        <IconButton icon="close" label={t("common.close")} onClick={() => void ipc.quickHide()} />
-      </header>
+      <QuickHeader
+        from={from}
+        detected={state.detected}
+        to={target}
+        languages={usable}
+        pinned={pinned}
+        onFrom={setFrom}
+        onTo={(code) => void patch({ targetLanguage: code })}
+        onTogglePin={togglePin}
+        onClose={() => void ipc.quickHide()}
+      />
 
       <section className="quick__source">
         <button type="button" className="quick__more" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>
           {showOriginal ? t(captured ? "quick.hideRecognized" : "quick.hideOriginal") : t(captured ? "quick.showRecognized" : "quick.showOriginal")}
-          {showOriginal && sourceLang && <span className="quick__from"> · {t("lang.detected", { lang: languageName(sourceLang, locale) })}</span>}
         </button>
         {showOriginal && (
           <textarea
@@ -237,9 +227,14 @@ export function QuickPopup() {
               <Icon name="alert" size={13} /> {t("quality.polishFailed")}
             </span>
           )}
+          {state.status === "done" && state.polishRejected && (
+            <span className="pane__via" title={t("quality.notPolishedHint")}>
+              <Icon name="text" size={13} /> {t("quality.polishFailed")}
+            </span>
+          )}
           {state.status === "done" && state.polished && (
-            <span className="pane__via pane__via--polished" title={t("quality.polishedHint")}>
-              <Icon name="pencil" size={13} /> {t("quality.polished")}
+            <span className="pane__via pane__via--polished" title={t(state.partlyPolished ? "quality.partlyPolishedHint" : "quality.polishedHint")}>
+              <Icon name="pencil" size={13} /> {t(state.partlyPolished ? "quality.partlyPolished" : "quality.polished")}
             </span>
           )}
           {sourceGone && <span>{t("quick.sourceGone")}</span>}

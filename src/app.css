@@ -553,14 +553,29 @@ kbd {
   padding: 6px 6px 6px 12px;
   border-bottom: 1px solid var(--dw-border);
 }
-.quick__from {
+/* Source, target and tone; they go onto a second line in a narrow popup, pin and close stay top right. */
+.quick__langs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.quick__arrow {
   color: var(--dw-text-2);
+}
+/* Compact: the popup is small. The tone picker wraps to a second line at the usual width. */
+.quick__bar .picker__trigger {
+  height: 30px;
+  min-width: 0;
+  gap: 4px;
+  padding: 0 8px 0 10px;
   font-size: 13px;
   white-space: nowrap;
 }
-.quick__spacer {
-  flex: 1;
-  align-self: stretch;
+.quick__bar .tonepick button {
+  font-size: 13px;
 }
 .dw-iconbtn--on {
   background: color-mix(in srgb, var(--dw-brand) 18%, transparent);

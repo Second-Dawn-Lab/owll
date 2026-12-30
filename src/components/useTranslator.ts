@@ -3,6 +3,7 @@ import { applyPick } from "./resultWords";
 import type { GlossaryTerm, SegmentInfo } from "../ipc";
 import { ipc, IpcError } from "../ipc";
 import { rewriteView } from "./rewriteView";
+import { polishTarget } from "./polishTarget";
 import { effectiveTone, type Tone } from "./toneLanguages";
 import { trace } from "../trace";
 
@@ -19,6 +20,8 @@ export interface TranslatorState {
   fresh: boolean;
   /** A complete draft is showing and the final pass is quietly replacing it. */
   refining: boolean;
+  /** The translation request has returned: `resolvedFrom`, `effectiveTo` and `segments` belong to the text shown. */
+  complete: boolean;
   /** Language guessed when the source is "auto". */
   detected: string | null;
   /** The language actually used as the source. */
@@ -52,6 +55,10 @@ export type Translator = TranslatorState & {
   polished: boolean;
   /** A rewrite exists but the fast translation is shown (the user asked for it). */
   fastShown: boolean;
+  /** Some sentences of the rewrite shown are still the fast translation. */
+  partlyPolished: boolean;
+  /** The model's answers were turned down: the fast translation is shown. */
+  polishRejected: boolean;
   /** Polish the sentences again (after a failure). */
   retryPolish: () => void;
 };
@@ -76,6 +83,7 @@ const IDLE: TranslatorState = {
   result: "",
   fresh: false,
   refining: false,
+  complete: false,
   detected: null,
   resolvedFrom: null,
   effectiveTo: null,
@@ -127,6 +135,7 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
         result: p.text,
         fresh: true,
         refining: quiet && !(p.pass === "refine" && complete),
+        complete: false,
         pivoted: p.pivoted,
         error: null,
         segments: [],
@@ -155,7 +164,7 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
       return;
     }
     // Keep the previous result visible (dimmed) until the first new sentences arrive.
-    setState((s) => ({ ...s, status: "translating", fresh: false, refining: false, error: null }));
+    setState((s) => ({ ...s, status: "translating", fresh: false, refining: false, complete: false, error: null }));
 
     let cancelled = false;
     const run = async () => {
@@ -192,13 +201,13 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
         const out = await ipc.translate(id, text, source, target);
         trace(`translate #${id} returned (${out.text.length} chars, superseded: ${cancelled})`);
         if (!cancelled) {
-          setState({ status: "done", result: out.text, fresh: true, refining: false, detected, resolvedFrom: source, effectiveTo: target, pivoted: out.pivoted, error: null, segments: out.segments ?? [], glossaryHits: out.glossaryHits ?? 0, glossaryTerms: out.glossaryTerms ?? [], polish: "off", polishedCount: 0, polishError: null, polishErrorCode: null });
+          setState({ status: "done", result: out.text, fresh: true, refining: false, complete: true, detected, resolvedFrom: source, effectiveTo: target, pivoted: out.pivoted, error: null, segments: out.segments ?? [], glossaryHits: out.glossaryHits ?? 0, glossaryTerms: out.glossaryTerms ?? [], polish: "off", polishedCount: 0, polishError: null, polishErrorCode: null });
         }
       } catch (e) {
         const error = e instanceof IpcError ? e : new IpcError("unknown", String(e));
         // A newer request replaced this one in the backend; the newer result is on its way.
         if (!cancelled && error.code !== "cancelled") {
-          setState({ status: "error", result: "", fresh: false, refining: false, detected, resolvedFrom: source, effectiveTo: target, pivoted: false, error, segments: [], glossaryHits: 0, glossaryTerms: [], polish: "off", polishedCount: 0, polishError: null, polishErrorCode: null });
+          setState({ status: "error", result: "", fresh: false, refining: false, complete: false, detected, resolvedFrom: source, effectiveTo: target, pivoted: false, error, segments: [], glossaryHits: 0, glossaryTerms: [], polish: "off", polishedCount: 0, polishError: null, polishErrorCode: null });
         }
       }
     };
@@ -216,18 +225,20 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
 
   // Quality mode: once the fast translation is complete and has rested, the model rewrites it sentence by sentence.
   // What it makes is kept apart (`rewrite`), so the fast version stays one toggle away.
-  const [rewrite, setRewrite] = useState<{ text: string; segments: SegmentInfo[]; terms: GlossaryTerm[]; kept: number } | null>(null);
+  const [rewrite, setRewrite] = useState<{ text: string; segments: SegmentInfo[]; terms: GlossaryTerm[]; kept: number; changed: number } | null>(null);
   const polishId = useRef(0);
   const polishOn = !!options.polish?.enabled;
   const polishTone = options.polish?.tone ?? "automatic";
   const showFast = !!options.polish?.showFast;
-  const settled = state.status === "done" && !state.refining && state.fresh && !!state.result.trim();
+  // Only a finished request is polished: progress events show the text before the languages of this request are known
+  // (the state still holds the previous request's target then).
+  const settled = polishTarget(state) !== null;
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const unlisten = ipc.onPolishProgress((p) => {
       if (p.requestId !== polishId.current) return;
-      setRewrite({ text: p.text, segments: p.segments, terms: p.glossaryTerms, kept: 0 });
+      setRewrite({ text: p.text, segments: p.segments, terms: p.glossaryTerms, kept: p.kept, changed: p.polished });
       setState((s) => ({ ...s, polish: p.done === p.total ? "done" : "running", polishedCount: p.polished }));
     });
     return () => void unlisten.then((fn) => fn());
@@ -238,12 +249,12 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
     if (polishId.current !== 0) void ipc.qualityPolishCancel();
     polishId.current = 0;
     setRewrite(null);
-    if (!polishOn || !settled || !resolvedTarget(state, to)) return;
+    const languages = polishTarget(state);
+    if (!polishOn || !languages) return;
     const timer = setTimeout(() => {
       const id = nextRequestId++;
       polishId.current = id;
-      const source = state.resolvedFrom ?? from;
-      const target = state.effectiveTo ?? to;
+      const { from: source, to: target } = languages;
       // Without sentence data (nothing to pick from) the whole text is one sentence.
       const segments: SegmentInfo[] = state.segments.length > 0 ? state.segments : [{ source: text, input: text, target: state.result, start: 0, end: utf16Length(state.result), pinned: false }];
       setState((s) => ({ ...s, polish: "running", polishedCount: 0, polishError: null, polishErrorCode: null }));
@@ -252,7 +263,7 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
         .qualityPolish(id, state.result, source, target, segments, effectiveTone(target, polishTone))
         .then((out) => {
           if (polishId.current !== id) return;
-          setRewrite({ text: out.text, segments: out.segments, terms: out.glossaryTerms, kept: out.kept });
+          setRewrite({ text: out.text, segments: out.segments, terms: out.glossaryTerms, kept: out.kept, changed: out.polished });
           setState((s) => ({ ...s, polish: "done", polishedCount: out.polished }));
         })
         .catch((e) => {
@@ -268,14 +279,16 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
   }, [settled, state.result, polishOn, polishTone, text, from, to, retry]);
 
   // The rewrite counts when the model's answer was used, also when it came out the same as the fast translation.
-  const { hasRewrite, polished } = rewriteView(rewrite ? { text: rewrite.text, kept: rewrite.kept, sentences: rewrite.segments.length } : null, showFast);
+  const { hasRewrite, polished, partly, rejected } = rewriteView(rewrite ? { text: rewrite.text, kept: rewrite.kept, sentences: rewrite.segments.length, changed: rewrite.changed } : null, showFast);
+  // Said once the model is through: a later sentence may still be polished.
+  const polishRejected = rejected && state.polish === "done";
   const retryPolish = useCallback(() => setRetry((n) => n + 1), []);
 
   const pick = useCallback(
     (segment: number, sentence: string) => {
       if (polished && rewrite) {
         const out = applyPick(rewrite.text, rewrite.segments, segment, sentence, rewrite.terms);
-        setRewrite({ text: out.text, segments: out.segments, terms: out.terms, kept: rewrite.kept });
+        setRewrite({ text: out.text, segments: out.segments, terms: out.terms, kept: rewrite.kept, changed: rewrite.changed });
         return;
       }
       setState((s) => {
@@ -287,11 +300,9 @@ export function useTranslator(text: string, from: string, to: string, epoch: num
   );
 
   if (polished && rewrite) {
-    return { ...state, result: rewrite.text, segments: rewrite.segments, glossaryTerms: rewrite.terms, glossaryHits: rewrite.terms.length, pick, polished: true, fastShown: false, retryPolish };
+    return { ...state, result: rewrite.text, segments: rewrite.segments, glossaryTerms: rewrite.terms, glossaryHits: rewrite.terms.length, pick, polished: true, partlyPolished: partly, polishRejected: false, fastShown: false, retryPolish };
   }
-  return { ...state, pick, polished: false, fastShown: hasRewrite && showFast, retryPolish };
+  return { ...state, pick, polished: false, partlyPolished: false, polishRejected, fastShown: hasRewrite && showFast, retryPolish };
 }
-
-const resolvedTarget = (state: TranslatorState, to: string) => (state.effectiveTo ?? to) !== (state.resolvedFrom ?? "");
 
 const utf16Length = (s: string) => s.length;

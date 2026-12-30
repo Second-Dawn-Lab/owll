@@ -14,6 +14,7 @@ mod placement;
 mod quality;
 mod quick;
 mod settings;
+mod shortcut_log;
 mod smart;
 mod titlebar;
 mod tray;
@@ -163,6 +164,7 @@ pub fn run() {
             }
             let wanted = app.state::<AppState>().settings.lock().unwrap().launch_at_start;
             commands::apply_autostart(app.handle(), wanted);
+            shortcut_log::init(app.handle());
             quick::reconfigure(app.handle());
             // Checks the idle time of Quality mode's model; loads nothing.
             quality::start_idle_sweeper(app.handle());

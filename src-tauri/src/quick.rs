@@ -14,6 +14,7 @@ use dawn_hotkeys::{self as hk, Hotkeys};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, Window, WindowEvent};
 
+use crate::shortcut_log;
 use crate::commands::{trace_enabled, trace_line, AppState, CmdError, CmdResult};
 use crate::placement::{self, Rect, Screen};
 use crate::settings::Settings;
@@ -208,6 +209,8 @@ pub fn reconfigure(app: &AppHandle) {
     if trace_enabled() {
         trace_line(&format!("hotkeys: listening for {:?}", list.iter().map(|(n, s)| format!("{n}={s}")).collect::<Vec<_>>()));
     }
+    let names: Vec<String> = list.iter().map(|(name, shortcut)| format!("{name}={shortcut}")).collect();
+    shortcut_log::line(&format!("shortcuts on: {}", if names.is_empty() { "none".into() } else { names.join(", ") }));
     let mut hotkeys = quick.hotkeys.lock().unwrap();
     if list.is_empty() {
         *hotkeys = None;
@@ -219,13 +222,14 @@ pub fn reconfigure(app: &AppHandle) {
         return;
     }
     let handle = app.clone();
-    match Hotkeys::start(list, move |name, outcome| on_hotkey(&handle, name, outcome)) {
+    match Hotkeys::start_with_log(list, move |name, outcome| on_hotkey(&handle, name, outcome), shortcut_log::line) {
         Ok(h) => {
             *hotkeys = Some(h);
             *quick.hook_error.lock().unwrap() = None;
         }
         Err(err) => {
             eprintln!("could not start global shortcuts: {err}");
+            shortcut_log::line(&format!("could not start global shortcuts: {err}"));
             *quick.hook_error.lock().unwrap() = Some(err.to_string());
         }
     }
@@ -335,6 +339,7 @@ fn on_hotkey(app: &AppHandle, name: &str, outcome: Outcome) {
         if !app.state::<Quick>().claim_fire(name, Instant::now()) {
             return;
         }
+        shortcut_log::line(&format!("{name} shortcut detected"));
     }
     if name == CAPTURE {
         if outcome == Outcome::Fired {
@@ -401,6 +406,7 @@ fn trigger(app: &AppHandle) {
             if tracing {
                 trace_line(&format!("quick: ignored, {name} is on the block list"));
             }
+            shortcut_log::line("ignored: the program in front is on the block list");
             return;
         }
         // Copying inside Owl-L itself is not a request for a translation.
@@ -417,6 +423,9 @@ fn trigger(app: &AppHandle) {
     if let Selection::Image(image) = selection {
         crate::capture::recognize_and_show(app, image, None, hk::cursor_position(), "capture", started);
         return;
+    }
+    if matches!(selection, Selection::NoSelection) {
+        shortcut_log::line("nothing new was copied");
     }
     let text = match decide(selection, settings.ignore_quick_access_without_selection) {
         Decision::Ignore => return,
@@ -591,6 +600,7 @@ fn handle_blur(window: Window) {
         let action = blur_action(quick.pinned.load(Ordering::Relaxed), window.is_focused().unwrap_or(false), changed);
         match action {
             BlurAction::Hide => {
+                shortcut_log::line("popup hidden: it lost the focus");
                 let _ = window.hide();
             }
             BlurAction::Refocus => {

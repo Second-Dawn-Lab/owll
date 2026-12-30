@@ -104,12 +104,12 @@ export function TextTab({
 
   // Save to history once the user stops typing. The backend honors "keep history".
   useEffect(() => {
-    if (state.status !== "done" || state.refining || !state.resolvedFrom) return;
+    if (state.status !== "done" || !state.complete || !state.resolvedFrom) return;
     const timer = setTimeout(() => {
       void ipc.historyAdd(state.resolvedFrom!, state.effectiveTo ?? to, input.text, state.result);
     }, HISTORY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [state.status, state.refining, state.result, state.resolvedFrom, to, input.text]);
+  }, [state.status, state.complete, state.result, state.resolvedFrom, to, input.text]);
 
   const nameOf = (code: string) => languageName(code, locale, packs.languages.find((l) => l.code === code)?.name);
 
@@ -371,9 +371,14 @@ export function TextTab({
                   <Spinner /> {quality.state === "loading" ? t("quality.state.loading") : t("quality.polishing")}
                 </span>
               )}
+              {state.status === "done" && state.polishRejected && (
+                <span className="pane__via" title={t("quality.notPolishedHint")}>
+                  <Icon name="text" size={13} /> {t("quality.polishFailed")}
+                </span>
+              )}
               {state.status === "done" && state.polished && (
-                <span className="pane__via pane__via--polished" title={t("quality.polishedHint")}>
-                  <Icon name="pencil" size={13} /> {t("quality.polished")}
+                <span className="pane__via pane__via--polished" title={t(state.partlyPolished ? "quality.partlyPolishedHint" : "quality.polishedHint")}>
+                  <Icon name="pencil" size={13} /> {t(state.partlyPolished ? "quality.partlyPolished" : "quality.polished")}
                 </span>
               )}
               {state.status === "done" && state.fastShown && (

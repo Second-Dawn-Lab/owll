@@ -1,5 +1,5 @@
 // Languages where the Formal / Informal picker changes the words. Mirrors `tone_available` in dawn-llm (tone.rs).
-const TONE_LANGUAGES = ["de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "cs", "tr", "ja", "ko", "hi", "ur"];
+const TONE_LANGUAGES = ["de", "fr", "es", "it", "pt", "nl", "pl", "ru", "cs", "tr", "ja", "ko", "hi", "ur"];
 
 export function toneAvailable(language: string): boolean {
   return TONE_LANGUAGES.includes(language);

@@ -35,7 +35,7 @@
 - **Offline and private.** Translation runs on your computer. There is no telemetry, and your text, files and screenshots are never sent anywhere.
 - **Free and open source.** MIT licensed, no paywall, no "pro" tier.
 - **No account.** Install it and translate.
-- **Fast on a normal laptop.** No graphics card needed. The base translation engine is small (about 125 to 290 MB per language).
+- **Fast on a normal laptop.** No graphics card needed. The base translation engine is small (about 125 to 450 MB per language).
 - **Works in any app.** Select text anywhere and press Ctrl+C twice, or draw a box around anything on the screen.
 
 ## Features
@@ -112,15 +112,15 @@ English is built in; every other language translates to and from English (two no
 | French (Français) | | Russian (Русский) | |
 | German (Deutsch) | | Spanish (Español) | |
 | Hindi (हिन्दी) | Beta | Turkish (Türkçe) | |
-| Urdu (اردو) | Beta | | |
+| Urdu (اردو) | Beta | Ukrainian (Українська) | |
 
-Bengali, Hindi, Punjabi and Urdu share one language pack. Quality mode works with the same languages, but a small local model is less reliable in some of them, so check important text.
+Bengali, Hindi, Punjabi and Urdu share one language pack. Ukrainian uses two larger models for good quality (about 440 MB together) and has a dictionary. Quality mode works with the same languages, but a small local model is less reliable in some of them, so check important text.
 
 ## Getting started
 
 1. **Download** `Owl-L_x.y.z_x64-setup.exe` from [GitHub Releases](https://github.com/Second-Dawn-Lab/owll/releases/latest) and run it.
 2. **SmartScreen:** until the installer is code-signed (we have applied for free signing from SignPath Foundation, see [Code signing policy](#code-signing-policy)), Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. The installer is built on GitHub from the source code in this repository.
-3. **First start:** choose your languages; Owl-L downloads each language pack once (about 125 to 290 MB each). After that it works offline.
+3. **First start:** choose your languages; Owl-L downloads each language pack once (about 125 to 450 MB each). After that it works offline.
 4. **Use it:**
 
 | Shortcut | What it does |
@@ -160,13 +160,15 @@ Windows **Settings, Apps, Installed apps**, find **Owl-L**, **Uninstall**. The u
 
 **Is it really offline?** Yes, for translating. The only times Owl-L uses the internet are the downloads you ask for and a once-a-day update check, listed in the [privacy table](#privacy-and-offline-use). You can disconnect the computer after the downloads and keep translating.
 
-**How big are the downloads?** The installer is small. Each language pack is about 125 to 290 MB. Quality mode is optional: 25 MB for the runtime plus 1.1 GB for the default model (2.5 GB for the optional larger one). Dictionaries are about 1 to 15 MB each.
+**How big are the downloads?** The installer is small. Each language pack is about 125 to 450 MB. Quality mode is optional: 25 MB for the runtime plus 1.1 GB for the default model (2.5 GB for the optional larger one). Dictionaries are about 1 to 15 MB each.
 
 **Which computers does it run on?** 64-bit Windows 10 and 11. No graphics card is needed. Quality mode was tested on a 6-core desktop CPU from 2019 with 16 GB of memory; a polished sentence takes about one to two seconds there.
 
 **Is Quality mode as good as an online translator?** We make no such claim. It improves the fast translation (more natural wording, tone, glossary forms) but a small local model can still make mistakes, so check what matters. The fast translation is always available next to it.
 
 **Why not macOS or Linux?** Planned. Owl-L is built with Tauri, so a port is possible, but the screen capture and the shortcuts are Windows-only for now. Tell us if you need it: [open an issue](https://github.com/Second-Dawn-Lab/owll/issues).
+
+**The shortcut stopped working.** Owl-L puts its keyboard hook back by itself after sleep, unlocking and similar events. If Ctrl+C+C still does nothing, send us the file `%LOCALAPPDATA%\lab.seconddawn.owll\logs\shortcuts.log` (paste that path into Explorer's address bar) in an [issue](https://github.com/Second-Dawn-Lab/owll/issues). It lists when the hook was installed, lost and put back and when a shortcut was detected, never what you typed or copied.
 
 **Why is the installer flagged by Windows?** See [Getting started](#getting-started): the installer is not signed yet.
 

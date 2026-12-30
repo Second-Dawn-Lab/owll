@@ -13,6 +13,7 @@ use dawn_llm::{
     WriteKind,
 };
 use dawn_models::{InstallOptions, LlmPack, StepKind};
+use dawn_translate::Ct2Engine;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -649,7 +650,36 @@ pub struct Polished {
     pub kept: usize,
 }
 
-/// Polish the sentences of a translation one by one with the model. `on_step(targets, done, total)` runs after every
+/// Did `polished` keep what `source` says? Both the fast translation (`draft`) and the polished one are translated back
+/// with the fast engine and compared with the source (see `dawn_llm::meaning`). A translation that fails back (a pack is
+/// missing) is not judged.
+fn keeps_meaning(engine: &Ct2Engine, from: &str, to: &str, source: &str, draft: &str, polished: &str, cancel: &AtomicBool) -> bool {
+    let back = |text: &str| engine.translate_detailed(text, to, from, cancel).ok().map(|out| out.text);
+    match (back(draft), back(polished)) {
+        (Some(draft_back), Some(polished_back)) => dawn_llm::meaning::kept(from, source, draft, &draft_back, &polished_back),
+        _ => true,
+    }
+}
+
+/// What became of the model's answer for one sentence.
+enum Rewrite {
+    /// Show this (it may be the fast translation again).
+    Use(String),
+    /// The answer lost a part of the meaning: the fast translation stays.
+    Lost,
+}
+
+/// One sentence: ask the model, and turn its answer down when it lost a part of the meaning. `req.draft` is what is on
+/// screen now; `to` of the request is the language the user translates into, also when the draft went through English.
+fn polish_one(engine: &Ct2Engine, llm: &Llm, cfg: &Config, req: &tasks::PolishRequest, cancel: &AtomicBool) -> Result<Rewrite, LlmError> {
+    let better = tasks::polish(llm, cfg, req, cancel)?;
+    if better != req.draft && !req.draft_unclean && !keeps_meaning(engine, req.from, req.to, req.source, req.draft, &better, cancel) {
+        return Ok(Rewrite::Lost);
+    }
+    Ok(Rewrite::Use(better))
+}
+
+/// Polish the sentences of a translation one by one with the model. `on_step(targets, done, total, kept)` runs after every
 /// sentence. A sentence the model answers badly keeps its fast translation (counted in `kept`); a model that cannot run
 /// (memory, a crashed runtime) or a cancel ends the work with an error.
 #[allow(clippy::too_many_arguments)]
@@ -662,7 +692,7 @@ pub fn polish_segments(
     segments: &[SegmentIo],
     tone: Tone,
     cancel: &AtomicBool,
-    on_step: &mut dyn FnMut(&[String], usize, usize),
+    on_step: &mut dyn FnMut(&[String], usize, usize, usize),
 ) -> Result<Polished, CmdError> {
     language_gate(state, to)?;
     let tone = if tone_available(to) { tone } else { Tone::Automatic };
@@ -678,11 +708,17 @@ pub fn polish_segments(
         }
         let terms: Vec<Term> = state.engine.glossary_terms_in(from, to, &seg.source).into_iter().map(|f| Term { source: f.term, found: f.found, target: f.target }).collect();
         let req = tasks::PolishRequest { from, to, source: &seg.source, draft: &seg.target, draft_unclean: seg.unclean, tone, terms: &terms };
-        match tasks::polish(llm, cfg, &req, cancel) {
-            Ok(better) => {
+        match polish_one(&state.engine, llm, cfg, &req, cancel) {
+            Ok(Rewrite::Use(better)) => {
                 if better != targets[i] {
                     targets[i] = better;
                     polished += 1;
+                }
+            }
+            Ok(Rewrite::Lost) => {
+                kept += 1;
+                if trace_enabled() {
+                    trace_line(&format!("quality: sentence {i} kept (the polished one lost words of the source)"));
                 }
             }
             Err(LlmError::Cancelled) => return Err(CmdError::new("cancelled", "")),
@@ -694,7 +730,7 @@ pub fn polish_segments(
             }
             Err(e) => return Err(llm_error(e)),
         }
-        on_step(&targets, i + 1, segments.len());
+        on_step(&targets, i + 1, segments.len(), kept);
     }
     Ok(Polished { targets, polished, kept })
 }
@@ -714,12 +750,12 @@ pub async fn quality_polish(app: AppHandle, request_id: u64, text: String, from:
         }
         let started = Instant::now();
         let counts = Mutex::new((0usize, 0usize));
-        let result = polish_segments(&state, &quality.llm, &cfg, &from, &to, &segments, parse_tone(&tone), &cancel, &mut |targets, done, total| {
+        let result = polish_segments(&state, &quality.llm, &cfg, &from, &to, &segments, parse_tone(&tone), &cancel, &mut |targets, done, total, kept| {
             let (new_text, new_segments) = assemble(&text, &segments, targets);
             let terms = locate_terms(&state, &from, &to, &new_segments);
             let changed = targets.iter().zip(&segments).filter(|(t, s)| **t != s.target).count();
             *counts.lock().unwrap() = (changed, done);
-            let _ = app.emit("polish-progress", PolishProgress { request_id, out: PolishOut { text: new_text, segments: new_segments, glossary_terms: terms, polished: changed, kept: 0 }, done, total });
+            let _ = app.emit("polish-progress", PolishProgress { request_id, out: PolishOut { text: new_text, segments: new_segments, glossary_terms: terms, polished: changed, kept }, done, total });
             if trace_enabled() {
                 trace_line(&format!("quality: #{request_id} sentence {done}/{total} at {} ms", started.elapsed().as_millis()));
             }
@@ -755,7 +791,7 @@ pub fn polish_translation(app: &AppHandle, from: &str, to: &str, text: &str, seg
     } else {
         segments
     };
-    let result = polish_segments(&state, &quality.llm, &cfg, from, to, segments, tone, cancel, &mut |_, _, _| {})?;
+    let result = polish_segments(&state, &quality.llm, &cfg, from, to, segments, tone, cancel, &mut |_, _, _, _| {})?;
     Ok(assemble(text, segments, &result.targets).0)
 }
 
@@ -812,9 +848,9 @@ pub async fn quality_polish_text(app: AppHandle, source: String, current: String
         let terms: Vec<Term> = state.engine.glossary_terms_in(&from, &to, &source).into_iter().map(|f| Term { source: f.term, found: f.found, target: f.target }).collect();
         let tone = if tone_available(&to) { parse_tone(&tone) } else { Tone::Automatic };
         let req = tasks::PolishRequest { from: &from, to: &to, source: &source, draft: &current, draft_unclean: false, tone, terms: &terms };
-        match tasks::polish(&app.state::<Quality>().llm, &cfg, &req, &cancel) {
-            Ok(better) => Ok(better),
-            Err(LlmError::Rejected(_)) => Ok(current),
+        match polish_one(&state.engine, &app.state::<Quality>().llm, &cfg, &req, &cancel) {
+            Ok(Rewrite::Use(better)) => Ok(better),
+            Ok(Rewrite::Lost) | Err(LlmError::Rejected(_)) => Ok(current),
             Err(e) => Err(llm_error(e)),
         }
     })
@@ -1069,5 +1105,134 @@ mod tests {
         assert_eq!(choice_of("builtin"), Choice::Builtin);
         assert_eq!(choice_of("ollama"), Choice::Ollama);
         assert_eq!(choice_of(""), Choice::Off);
+    }
+}
+
+/// The reported cases with the real packs and a real model: the fast translation, then what Quality mode does with it.
+///
+/// ```text
+/// set DAWN_LLM_RUNTIME=C:\path\to\llama-server.exe
+/// set DAWN_LLM_MODEL=C:\path\to\model.gguf
+/// set OWLL_TEST_MODELS=C:\path\to\folder    (keeps the language packs between runs; without it they are downloaded again)
+/// cargo test -p owll real_models -- --ignored --nocapture --test-threads=1
+/// ```
+#[cfg(test)]
+mod real_models {
+    use std::path::PathBuf;
+    use std::sync::{Arc, OnceLock};
+
+    use dawn_llm::SidecarSpec;
+    use dawn_models::{Catalog, InstallOptions, ModelStore};
+    use dawn_translate::Ct2Options;
+
+    use super::*;
+
+    fn engine() -> &'static Ct2Engine {
+        static ENGINE: OnceLock<Ct2Engine> = OnceLock::new();
+        ENGINE.get_or_init(|| {
+            let root = std::env::var_os("OWLL_TEST_MODELS").map_or_else(|| std::env::temp_dir().join(format!("owll-real-{}", std::process::id())), PathBuf::from);
+            let store = ModelStore::new(root);
+            let catalog = Arc::new(Catalog::bundled());
+            for lang in ["de", "fr", "ru", "uk"] {
+                store.install_language(&catalog, lang, &InstallOptions { proxy: None, cancel: &AtomicBool::new(false) }, &mut |_| {}).unwrap();
+            }
+            Ct2Engine::new(store, catalog, &Ct2Options::default())
+        })
+    }
+
+    fn model() -> (&'static Llm, Config) {
+        static LLM: OnceLock<Llm> = OnceLock::new();
+        let path = |name: &str| PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")));
+        let cfg = Config {
+            choice: Choice::Builtin,
+            builtin: Some(SidecarSpec { exe: path("DAWN_LLM_RUNTIME"), model: path("DAWN_LLM_MODEL"), threads: 0, context: 4096 }),
+            builtin_ram: 0,
+            ollama_endpoint: dawn_llm::OLLAMA_DEFAULT.into(),
+            ollama_model: String::new(),
+        };
+        (LLM.get_or_init(Llm::new), cfg)
+    }
+
+    /// What the app ends up showing, and how many sentences kept the fast translation.
+    fn shown(from: &str, to: &str, text: &str) -> (String, usize) {
+        let cancel = AtomicBool::new(false);
+        let fast = engine().translate_detailed(text, from, to, &cancel).unwrap();
+        let (llm, cfg) = model();
+        let (mut out, mut kept) = (Vec::new(), 0);
+        for seg in &fast.segments {
+            let req = tasks::PolishRequest { from, to, source: &seg.source, draft: &seg.target, draft_unclean: seg.unclean, tone: Tone::Automatic, terms: &[] };
+            match polish_one(engine(), llm, &cfg, &req, &cancel) {
+                Ok(Rewrite::Use(better)) => out.push(better),
+                Ok(Rewrite::Lost) | Err(LlmError::Rejected(_)) => {
+                    kept += 1;
+                    out.push(seg.target.clone());
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let out = out.join(" ");
+        println!("{from}->{to}: {text}\n  fast:  {}\n  shown: {out} (kept {kept})", fast.text);
+        (out, kept)
+    }
+
+    /// No English sentence where another language was asked for (the pivot's language).
+    fn assert_not_english(text: &str) {
+        let lower = format!(" {} ", text.to_lowercase());
+        for word in [" the ", " you ", " your ", " will ", " thank "] {
+            assert!(!lower.contains(word), "English in: {text}");
+        }
+    }
+
+    const UK: &str = "Дякую за ваш лист. Я надішлю звіт до п'ятниці.";
+
+    #[test]
+    #[ignore = "needs a model and the language packs"]
+    fn ukrainian_into_german_and_french_through_english_is_polished_in_the_target_language() {
+        let (de, _) = shown("uk", "de", UK);
+        assert_not_english(&de);
+        assert!(de.contains("Freitag"), "{de}");
+        let (fr, _) = shown("uk", "fr", UK);
+        assert_not_english(&fr);
+        assert!(fr.contains("vendredi"), "{fr}");
+    }
+
+    #[test]
+    #[ignore = "needs a model and the language packs"]
+    fn german_and_russian_into_ukrainian_are_polished_in_ukrainian() {
+        for (from, text) in [("de", "Vielen Dank für Ihren Brief. Ich schicke den Bericht bis Freitag."), ("ru", "Спасибо за ваше письмо. Я отправлю отчёт до пятницы.")] {
+            let (uk, _) = shown(from, "uk", text);
+            assert!(dawn_llm::validate::is_language(&uk, "uk"), "{uk}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a model and the language packs"]
+    fn typos_the_fast_translation_copies_are_fixed_by_the_polish() {
+        for (text, name) in [("hi how are you ? i m softwar devllper", ""), ("im ali and i work as softwar devloper", "Ali")] {
+            let (de, kept) = shown("en", "de", text);
+            assert!(de.contains("entwickler") || de.contains("Entwickler"), "{de}");
+            assert!(!de.contains("Devl") && !de.contains("Devloper"), "{de}");
+            assert!(de.contains(name), "{de}");
+            assert_eq!(kept, 0, "{de}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a model and the language packs"]
+    fn a_grammar_mistake_does_not_get_the_polish_turned_down() {
+        let (de, kept) = shown("en", "de", "Yesterday me and him goes to the shop and buyed two loaf of bread.");
+        assert!(de.contains("Brot"), "{de}");
+        assert_eq!(kept, 0, "{de}");
+    }
+
+    #[test]
+    #[ignore = "needs the language packs"]
+    fn the_sleep_sentence_polished_into_a_party_is_not_shown() {
+        let cancel = AtomicBool::new(false);
+        let source = "Good morning! How did you sleep last night?";
+        let draft = "Доброго ранку, як ви спали минулої ночі?";
+        let keeps = |polished: &str| keeps_meaning(engine(), "en", "uk", source, draft, polished, &cancel);
+        assert!(!keeps("Добрий ранок! Як вам вечірка минулої ночі?"), "the party must not be shown");
+        assert!(keeps("Доброго ранку! Як вам вдалося спати минулої ночі?"), "a good polish stays");
     }
 }

@@ -176,3 +176,36 @@ Use a meeting (or play a recording of one) whose caption area shows several dial
 
 
 Release 0.4.1: checks 70–77 cover the caption scroll fix.
+
+## P. Ukrainian
+
+Needs the two Ukrainian packs (about 442 MB) and the dictionary (6 MB), so test after they are uploaded and the catalog has their commits.
+
+78. Settings, Language packs: **Ukrainian (Українська)** is listed, not marked Beta, with a download of about 440 MB and a dictionary pack (about 6 MB, "Meanings"). Download it; a restart is not needed. The pickers show Ukrainian.
+79. Text tab, English to Ukrainian: `Good morning! The meeting starts at nine, please don't be late.` gives `Доброго ранку! Зустріч починається о дев'ятій, будь ласка, не запізнюйтеся.` (or very close), in Ukrainian letters only (no ы, э, ъ, ё). Ukrainian to English: `Дякую за ваш лист. Я надішлю вам звіт до п'ятниці.` gives a sentence with "Thank you", "report" and "Friday".
+80. Paste a Ukrainian text into the left box with the source language on automatic: Ukrainian is detected (not Russian), also for one word (`Привіт`, `Дякую`) and with Russian installed. `Привет` is detected as Russian.
+81. German to Ukrainian and Ukrainian to German show "via English" and work. Ukrainian to Russian (with Russian installed) too.
+82. Paste `Я живу на вул. Шевченка, 5. Це поруч. Телефон: тел. 044 123 45 67.` into the Ukrainian side: the translation has three sentences, not cut after "вул." or "тел.".
+83. Click a word in the Ukrainian text (for example `п’ятниця` copied from a Word document with the typographic apostrophe, or `книгами`): the dictionary opens with the entry (`п'ятниця`: Friday; `книгами` leads to `книга`). Stress marks in the entries are fine.
+84. Quick popup (Ctrl+C+C) on Ukrainian text, and a text with a quote like `Він сказав: «Так». Потім пішов.`: translated in sentences.
+85. Capture (Ctrl+Shift+O) on Ukrainian text **without** the Ukrainian OCR language installed in Windows: the message says Windows cannot read Ukrainian yet, with the button to Windows' language settings. After installing "Ukrainian" text recognition in Windows (Settings, Time & language, Language & region, Ukrainian, language options), the same capture reads the text. (Not verified by the developer: please write down whether Windows offers it.)
+86. Quality mode on (Hy-MT2): translate English into Ukrainian; the result says Polished and reads naturally, in Ukrainian only. The tone picker is **not** offered for Ukrainian as the target (it is for German, Russian and the others, also when the source is Ukrainian). The Write tab with Ukrainian text and Hy-MT2 only: Fix grammar corrects `Моя сестра працюють вчителькою` to `працює`.
+87. Quality mode with **only Phi-4 mini** installed, target Ukrainian: no polish, the fast translation stays, with the note that the model does not write this language well. Settings, Quality mode, the Phi-4 mini note names Ukrainian next to Arabic, Turkish, Urdu and Hindi.
+88. Quality mode on (Hy-MT2), Ukrainian to English: `Дякую за ваш лист. Я надішлю звіт до п’ятниці.` The polished result is `Thank you for your letter. I will send a report by Friday.` with **no** "Ukrainian:" (or any other) label in front. Repeat in a few other directions (German, Russian, Arabic, Japanese to English and back) and in the Write tab: no label anywhere. A text that starts with its own label (`Увага: офіс зачинений.`) keeps one in the translation.
+89. Quality mode on, English to Ukrainian (and German): `Good morning! How did you sleep last night?` The polished result asks about sleep, never about a party. When the model's polish loses a word of your text, the fast translation stays and the result is not marked "Polished" ("Partly polished" or "Not polished"); polishing is a bit slower than before (two short extra translations per sentence).
+90. Quality mode on: translate a Ukrainian text into English, then switch the target to **German** (and then French) without changing the text. The polished result is in German (French), never English. The same with the quick popup.
+91. Quality mode on, English to German: `hi how are you ? i m softwar devllper` and `im ali and i work as softwar devloper`. The polished result says Softwareentwickler, with no `Devllper` / `Devloper`, and is marked Polished.
+
+## Q. Shortcuts that stay alive (issue #10), and the popup's source language
+
+The log is `%LOCALAPPDATA%\lab.seconddawn.owll\logs\shortcuts.log`. After each step, Ctrl+C C in another program opens the popup, without touching Settings.
+
+92. Lock with **Win+L**, unlock, then Ctrl+C C. This is the most likely cause of issue #10. The log has `session unlocked: re-installing the keyboard hook`.
+93. Sleep the computer for a few minutes, wake it, unlock: the same. The log has `woke from sleep`.
+94. Leave the computer idle for a few hours (screen off), then use the shortcut.
+95. Restart Explorer (Task Manager, Windows Explorer, Restart), then change the display scaling or unplug a monitor: the shortcut works, the log names each.
+96. Start a program "as administrator" (accept the prompt), close it, use the shortcut in a normal program.
+97. Capture (Ctrl+Shift+O) and live captions (Ctrl+Shift+L, also set to a double press) after steps 92 and 93.
+98. Open the log: it has times, versions and shortcut names, and no text, window titles or program names.
+99. Quick popup: the top bar has the source (**Detect language**, then "German (detected)"), the target and, where the language has it, the tone. Choose another source: the text is translated again. Choose another target. Pin the popup and do both again: the list opens, a choice applies, the popup stays. Make the popup as narrow as it goes: everything is still reachable.
+100. Over a remote desktop tool (RustDesk, AnyDesk) or in a screen share: the popup's source and target lists are visible. The caption bar and its own lists stay hidden there, on purpose.
