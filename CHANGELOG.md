@@ -3,6 +3,22 @@
 All notable changes to Owl-L. The newest version is first. The text of a version's section is used
 as the release notes and shown in the in-app update notice.
 
+## [0.4.2](https://github.com/Second-Dawn-Lab/owll/compare/v0.4.1...v0.4.2) (2026-12-30)
+
+
+### Features
+
+* add Ukrainian (language list, Quality mode notes, docs and manual tests) ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e))
+
+
+### Bug Fixes
+
+* **hotkeys:** recover the Ctrl+C+C shortcut by itself and keep a local shortcut log ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e))
+* **quality:** keep the fast translation when polishing loses meaning, and do not mark it "Polished" ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e))
+* **quality:** polish into the current translation's target language, not the previous one ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e)), closes [#10](https://github.com/Second-Dawn-Lab/owll/issues/10)
+* **quick:** add a source language picker to the quick popup ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e))
+* **quick:** show the popup's language lists in remote desktop and screen sharing ([12756dc](https://github.com/Second-Dawn-Lab/owll/commit/12756dcc95d7b580700de0f1916bdc0f99e7122e))
+
 ## [0.4.1](https://github.com/Second-Dawn-Lab/owll/compare/v0.4.0...v0.4.1) (2026-11-27)
 
 
